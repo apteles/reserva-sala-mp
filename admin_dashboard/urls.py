@@ -4,6 +4,7 @@ from django.urls import path
 
 from .views import (
     AdminDashboardView,
+    AdminMaintenanceClassifyView,
     AdminMaintenanceCreateView,
     AdminMaintenanceDeleteView,
     AdminMaintenanceListView,
@@ -13,6 +14,10 @@ from .views import (
     AdminSpaceListView,
     AdminSpaceToggleView,
     AdminSpaceUpdateView,
+    AdminUserCreateView,
+    AdminUserDeleteView,
+    AdminUserListView,
+    AdminUserUpdateView,
 )
 
 app_name = "admin_dashboard"
@@ -40,8 +45,17 @@ urlpatterns = [
         name="maintenance_create",
     ),
     path(
+        "maintenance/classify/",
+        AdminMaintenanceClassifyView.as_view(),
+        name="maintenance_classify",
+    ),
+    path(
         "maintenance/<int:pk>/delete/",
         AdminMaintenanceDeleteView.as_view(),
         name="maintenance_delete",
     ),
+    path("users/", AdminUserListView.as_view(), name="user_list"),
+    path("users/new/", AdminUserCreateView.as_view(), name="user_create"),
+    path("users/<int:pk>/", AdminUserUpdateView.as_view(), name="user_update"),
+    path("users/<int:pk>/delete/", AdminUserDeleteView.as_view(), name="user_delete"),
 ]

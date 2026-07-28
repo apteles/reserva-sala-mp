@@ -1,6 +1,7 @@
 """Tests for the spaces app models and API."""
 
 from datetime import datetime, time
+from unittest.mock import patch
 
 import pytest
 from django.contrib.auth.models import User
@@ -8,6 +9,7 @@ from django.db.utils import IntegrityError
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from ai_assistant.exceptions import AIServiceError
 from reservations.models import MaintenanceBlock, Reservation, ReservationStatus
 
 from .models import Attribute, Space, SpaceAttribute
@@ -184,7 +186,7 @@ class TestSpaceApiList:
     def test_list_spaces_authenticated(self, api_client, regular_user, space_with_tv):
         """Authenticated users should receive a list of spaces with attributes."""
         api_client.force_authenticate(user=regular_user)
-        response = api_client.get("/api/spaces/")
+        response = api_client.get("/api/v1/spaces/")
         assert response.status_code == 200
         assert len(response.data) >= 1
         space_data = next(s for s in response.data if s["id"] == space_with_tv.id)
@@ -192,22 +194,31 @@ class TestSpaceApiList:
 
     def test_list_spaces_unauthenticated(self, api_client):
         """Unauthenticated requests should be rejected."""
-        response = api_client.get("/api/spaces/")
+        response = api_client.get("/api/v1/spaces/")
         assert response.status_code in (401, 403)
 
     def test_filter_by_min_capacity(self, api_client, regular_user, space_with_tv, small_space):
         """Filtering by min_capacity should exclude smaller spaces."""
         api_client.force_authenticate(user=regular_user)
-        response = api_client.get("/api/spaces/?min_capacity=6")
+        response = api_client.get("/api/v1/spaces/?min_capacity=6")
         assert response.status_code == 200
         names = {s["name"] for s in response.data}
         assert "Room with TV" in names
         assert "Small Room" not in names
 
+    def test_filter_by_max_capacity(self, api_client, regular_user, space_with_tv, small_space):
+        """Filtering by max_capacity should exclude larger spaces."""
+        api_client.force_authenticate(user=regular_user)
+        response = api_client.get("/api/v1/spaces/?max_capacity=4")
+        assert response.status_code == 200
+        names = {s["name"] for s in response.data}
+        assert "Small Room" in names
+        assert "Room with TV" not in names
+
     def test_filter_by_attributes(self, api_client, regular_user, space_with_tv, small_space):
         """Filtering by attributes should return only matching spaces."""
         api_client.force_authenticate(user=regular_user)
-        response = api_client.get("/api/spaces/?attributes=TV")
+        response = api_client.get("/api/v1/spaces/?attributes=TV")
         assert response.status_code == 200
         names = {s["name"] for s in response.data}
         assert "Room with TV" in names
@@ -216,7 +227,7 @@ class TestSpaceApiList:
     def test_filter_by_location_case_insensitive(self, api_client, regular_user, space_with_tv):
         """Location filter should be case-insensitive."""
         api_client.force_authenticate(user=regular_user)
-        response = api_client.get("/api/spaces/?location=building a")
+        response = api_client.get("/api/v1/spaces/?location=building a")
         assert response.status_code == 200
         names = {s["name"] for s in response.data}
         assert "Room with TV" in names
@@ -228,7 +239,7 @@ class TestSpaceApiRetrieve:
     def test_retrieve_space_detail(self, api_client, regular_user, space_with_tv):
         """Authenticated users should be able to retrieve space details."""
         api_client.force_authenticate(user=regular_user)
-        response = api_client.get(f"/api/spaces/{space_with_tv.id}/")
+        response = api_client.get(f"/api/v1/spaces/{space_with_tv.id}/")
         assert response.status_code == 200
         assert response.data["name"] == "Room with TV"
         assert "TV" in response.data["attributes"]
@@ -241,7 +252,7 @@ class TestSpaceApiCreate:
         """Admin users should be able to create new spaces."""
         api_client.force_authenticate(user=admin_user)
         response = api_client.post(
-            "/api/spaces/",
+            "/api/v1/spaces/",
             {
                 "name": "New Room",
                 "capacity": 20,
@@ -256,7 +267,7 @@ class TestSpaceApiCreate:
         """Non-admin users should be forbidden from creating spaces."""
         api_client.force_authenticate(user=regular_user)
         response = api_client.post(
-            "/api/spaces/",
+            "/api/v1/spaces/",
             {
                 "name": "New Room",
                 "capacity": 20,
@@ -282,7 +293,7 @@ class TestSpaceAvailability:
             end_time=end,
         )
         response = api_client.get(
-            f"/api/spaces/{space_with_tv.id}/availability/?date={today.isoformat()}"
+            f"/api/v1/spaces/{space_with_tv.id}/availability/?date={today.isoformat()}"
         )
         assert response.status_code == 200
         assert response.data["date"] == today.isoformat()
@@ -311,7 +322,7 @@ class TestSpaceAvailability:
             created_by=regular_user,
         )
         response = api_client.get(
-            f"/api/spaces/{space_with_tv.id}/availability/?date={today.isoformat()}"
+            f"/api/v1/spaces/{space_with_tv.id}/availability/?date={today.isoformat()}"
         )
         assert response.status_code == 200
         occupied = response.data["occupied"]
@@ -332,7 +343,7 @@ class TestSpaceAvailability:
             status=ReservationStatus.CANCELLED,
         )
         response = api_client.get(
-            f"/api/spaces/{space_with_tv.id}/availability/?date={today.isoformat()}"
+            f"/api/v1/spaces/{space_with_tv.id}/availability/?date={today.isoformat()}"
         )
         assert response.status_code == 200
         assert response.data["occupied"] == []
@@ -461,6 +472,16 @@ class TestSpaceListView:
         assert space_with_tv in spaces
         assert small_space not in spaces
 
+    def test_filter_by_max_capacity(self, client, regular_user, space_with_tv, small_space):
+        """Filtering by max_capacity should exclude larger spaces."""
+        client.force_login(regular_user)
+        response = client.get("/spaces/?max_capacity=4")
+        assert response.status_code == 200
+        spaces = response.context["spaces"]
+        assert small_space in spaces
+        assert space_with_tv not in spaces
+        assert response.context["max_capacity"] == "4"
+
     def test_filter_by_location(self, client, regular_user, space_with_tv, small_space):
         """Filtering by location should return only matching spaces."""
         client.force_login(regular_user)
@@ -539,14 +560,14 @@ class TestSpaceListView:
         assert "Filtrar" in content
 
     def test_filter_spinner_hidden_on_initial_load(self, client, regular_user):
-        """Spinner must be hidden by default and only visible during HTMX requests."""
+        """Spinner must be an htmx-indicator, hidden by default via CSS (not inline style)."""
         client.force_login(regular_user)
         response = client.get("/spaces/")
         assert response.status_code == 200
         content = response.content.decode()
         assert 'id="loading-indicator"' in content
         assert "htmx-indicator" in content
-        assert 'style="display: none;"' in content
+        assert "style=\"display: none;\"" not in content
 
     def test_filter_spinner_on_form_and_checkboxes(self, client, regular_user):
         """Form submit and checkbox changes should trigger the same loading indicator."""
@@ -564,3 +585,70 @@ class TestSpaceListView:
         indicator_count = content.count('hx-indicator="#loading-indicator"')
         # Form has 1 indicator, each attribute checkbox has 1 indicator
         assert indicator_count == attribute_checkbox_count + 1
+
+
+@pytest.mark.django_db
+class TestSpaceListViewAISearch:
+    """Tests for the natural-language AI search on the space list view."""
+
+    @patch("spaces.views.extract_room_search_filters")
+    def test_ai_query_filters_spaces(
+        self, mock_extract, client, regular_user, space_with_tv, small_space
+    ):
+        """A successful AI query should filter spaces using the extracted filters."""
+        mock_extract.return_value = {
+            "min_capacity": 6,
+            "max_capacity": None,
+            "attributes": [],
+            "location": None,
+            "summary": "Sala para 6 ou mais pessoas.",
+        }
+        client.force_login(regular_user)
+        response = client.get("/spaces/?ai_query=sala+para+6+pessoas")
+        assert response.status_code == 200
+        mock_extract.assert_called_once_with("sala para 6 pessoas")
+        spaces = list(response.context["spaces"])
+        assert space_with_tv in spaces
+        assert small_space not in spaces
+        assert response.context["ai_summary"] == "Sala para 6 ou mais pessoas."
+
+    @patch("spaces.views.extract_room_search_filters")
+    def test_ai_query_filters_by_max_capacity(
+        self, mock_extract, client, regular_user, space_with_tv, small_space
+    ):
+        """An AI upper-bound query should keep only rooms within max_capacity."""
+        mock_extract.return_value = {
+            "min_capacity": None,
+            "max_capacity": 4,
+            "attributes": [],
+            "location": None,
+            "summary": "Sala para até 4 pessoas.",
+        }
+        client.force_login(regular_user)
+        response = client.get("/spaces/?ai_query=sala+para+ate+4+pessoas")
+        assert response.status_code == 200
+        spaces = list(response.context["spaces"])
+        assert small_space in spaces
+        assert space_with_tv not in spaces
+        assert response.context["ai_summary"] == "Sala para até 4 pessoas."
+
+    @patch("spaces.views.extract_room_search_filters")
+    def test_ai_query_service_error_shows_message(self, mock_extract, client, regular_user):
+        """When the AI service fails, the view should show an error, not crash."""
+        mock_extract.side_effect = AIServiceError("Não foi possível consultar o serviço de IA.")
+        client.force_login(regular_user)
+        response = client.get("/spaces/?ai_query=sala+para+6+pessoas")
+        assert response.status_code == 200
+        assert response.context["ai_error"] == "Não foi possível consultar o serviço de IA."
+        assert list(response.context["spaces"]) == []
+
+    def test_blank_ai_query_falls_back_to_manual_filters(
+        self, client, regular_user, space_with_tv, small_space
+    ):
+        """A blank ai_query should be ignored in favor of the manual filter fields."""
+        client.force_login(regular_user)
+        response = client.get("/spaces/?ai_query=&min_capacity=6")
+        assert response.status_code == 200
+        spaces = list(response.context["spaces"])
+        assert space_with_tv in spaces
+        assert small_space not in spaces

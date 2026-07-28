@@ -22,6 +22,17 @@ def user(db):
     )
 
 
+@pytest.fixture
+def staff_user(db):
+    """Create a test staff user."""
+    return User.objects.create_user(
+        username="staffuser",
+        email="staff@example.com",
+        password="testpass123",  # noqa: S106
+        is_staff=True,
+    )
+
+
 class TestLoginView:
     """Tests for the login view."""
 
@@ -57,6 +68,22 @@ class TestLoginView:
         response = client.get(reverse("accounts:login"))
         assert response.status_code == 302
         assert response.url == reverse("space_list")
+
+    def test_authenticated_staff_redirected_to_admin_dashboard(self, client, staff_user):
+        """Already authenticated staff users should be redirected to the admin dashboard."""
+        client.force_login(staff_user)
+        response = client.get(reverse("accounts:login"))
+        assert response.status_code == 302
+        assert response.url == reverse("admin_dashboard:admin_dashboard")
+
+    def test_login_with_staff_user_redirects_to_admin_dashboard(self, client, staff_user):
+        """Staff users should be redirected to the admin dashboard automatically."""
+        response = client.post(
+            reverse("accounts:login"),
+            {"username": "staffuser", "password": "testpass123"},
+        )
+        assert response.status_code == 302
+        assert response.url == reverse("admin_dashboard:admin_dashboard")
 
 
 class TestRegisterView:
