@@ -8,10 +8,17 @@ from django.shortcuts import redirect, render
 from accounts.forms import UserRegistrationForm
 
 
+def _redirect_for_user(user):
+    """Return the redirect target based on the user's role."""
+    if user.is_staff:
+        return redirect("admin_dashboard:admin_dashboard")
+    return redirect("space_list")
+
+
 def login_view(request):
-    """Handle user login with DaisyUI-styled form."""
+    """Handle login, redirecting automatically based on the user's role."""
     if request.user.is_authenticated:
-        return redirect("space_list")
+        return _redirect_for_user(request.user)
 
     if request.method == "POST":
         form = AuthenticationForm(request, data=request.POST)
@@ -19,7 +26,7 @@ def login_view(request):
             user = form.get_user()
             login(request, user)
             messages.success(request, f"Bem-vindo, {user.username}!")
-            return redirect("space_list")
+            return _redirect_for_user(user)
         messages.error(request, "Usuário ou senha inválidos.")
     else:
         form = AuthenticationForm(request)
@@ -30,7 +37,7 @@ def login_view(request):
 def register_view(request):
     """Handle user registration with DaisyUI-styled form."""
     if request.user.is_authenticated:
-        return redirect("space_list")
+        return _redirect_for_user(request.user)
 
     if request.method == "POST":
         form = UserRegistrationForm(request.POST)

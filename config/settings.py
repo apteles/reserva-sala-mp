@@ -50,11 +50,15 @@ INSTALLED_APPS = [
     "rest_framework",
     "django_filters",
     "django_htmx",
+    "drf_yasg",
+    "django_tailwind_cli",
     "accounts",
     "admin_dashboard",
     "core",
     "spaces",
     "reservations",
+    "ai_assistant",
+    "knowledge",
 ]
 
 MIDDLEWARE = [
@@ -174,3 +178,71 @@ REST_FRAMEWORK = {
 LOGIN_URL = "/accounts/login/"
 LOGIN_REDIRECT_URL = "/spaces/"
 LOGOUT_REDIRECT_URL = "/accounts/login/"
+
+# AI services (Groq LLM)
+# https://console.groq.com/docs/overview
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
+GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
+
+# Base de conhecimento e RAG
+# Corpus documental em data/normas/, indexado com pgvector.
+KNOWLEDGE_DOCUMENTS_DIR = BASE_DIR / "data" / "normas"
+
+# Modelo de embedding executado localmente via fastembed (ONNX, sem chave de API).
+# ATENÇÃO: trocar por um modelo com dimensionalidade diferente exige nova migration,
+# porque VectorField fixa as dimensões no schema.
+EMBEDDING_MODEL = os.environ.get(
+    "EMBEDDING_MODEL",
+    "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+)
+EMBEDDING_DIMENSIONS = int(os.environ.get("EMBEDDING_DIMENSIONS", "384"))
+
+# Segmentação dos documentos, em caracteres.
+CHUNK_SIZE = int(os.environ.get("CHUNK_SIZE", "1000"))
+CHUNK_OVERLAP = int(os.environ.get("CHUNK_OVERLAP", "200"))
+
+# Quantidade de trechos recuperados por consulta.
+RAG_TOP_K = int(os.environ.get("RAG_TOP_K", "5"))
+
+# Tailwind CSS (django-tailwind-cli) — no Node.js needed, downloads its own
+# standalone binary. DaisyUI is enabled via TAILWIND_CLI_USE_DAISY_UI and the
+# custom "mpgo" theme (cores institucionais do MPGO) is defined directly in
+# TAILWIND_CLI_SRC_CSS.
+# https://django-tailwind-cli.readthedocs.io/
+TAILWIND_CLI_VERSION = "2.8.3"
+TAILWIND_CLI_SRC_CSS = "assets/css/source.css"
+TAILWIND_CLI_USE_DAISY_UI = True
+
+# Logging
+# https://docs.djangoproject.com/en/5.2/topics/logging/
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "verbose": {
+            "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "verbose",
+        },
+    },
+    "root": {
+        "handlers": ["console"],
+        "level": os.environ.get("DJANGO_LOG_LEVEL", "INFO"),
+    },
+    "loggers": {
+        "django": {
+            "handlers": ["console"],
+            "level": os.environ.get("DJANGO_LOG_LEVEL", "INFO"),
+            "propagate": False,
+        },
+        "ai_assistant": {
+            "handlers": ["console"],
+            "level": "INFO",
+            "propagate": False,
+        },
+    },
+}

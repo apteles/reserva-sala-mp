@@ -3,6 +3,7 @@
 import datetime
 
 from django.contrib.auth.mixins import UserPassesTestMixin
+from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, render
@@ -10,11 +11,13 @@ from django.urls import reverse_lazy
 from django.views import View
 from django.views.generic import CreateView, ListView, UpdateView
 
+from ai_assistant.exceptions import AIServiceError
+from ai_assistant.services import classify_maintenance_reason
 from reservations.models import MaintenanceBlock, Reservation, ReservationStatus
 from reservations.services import admin_cancel_reservation
 from spaces.models import Space
 
-from .forms import MaintenanceBlockForm, SpaceForm
+from .forms import AdminUserCreateForm, AdminUserUpdateForm, MaintenanceBlockForm, SpaceForm
 
 
 class StaffRequiredMixin(UserPassesTestMixin):
@@ -75,15 +78,15 @@ class AdminDashboardView(StaffRequiredMixin, View):
             if space.id in maintenance_space_ids:
                 status = "maintenance"
                 status_label = "Manutenção"
-                status_class = "badge-warning"
+                status_class = "border-warning/40 text-warning"
             elif space.id in occupied_reservation_space_ids:
                 status = "occupied"
                 status_label = "Ocupado"
-                status_class = "badge-error"
+                status_class = "border-error/40 text-error"
             else:
                 status = "free"
                 status_label = "Livre"
-                status_class = "badge-success"
+                status_class = "border-success/40 text-success"
 
             space_cards.append(
                 {
@@ -272,6 +275,38 @@ class AdminMaintenanceCreateView(StaffRequiredMixin, CreateView):
         return super().form_valid(form)
 
 
+class AdminMaintenanceClassifyView(StaffRequiredMixin, View):
+    """Classify a free-text maintenance reason into a category via AI (admin only)."""
+
+    def post(self, request):
+        """Call the AI classification service and return a suggestion partial."""
+        reason = request.POST.get("reason", "").strip()
+        if not reason:
+            return render(
+                request,
+                "admin_dashboard/_maintenance_ai_suggestion.html",
+                {"ai_error": "Descreva o motivo antes de pedir a sugestão da IA."},
+            )
+
+        try:
+            classification = classify_maintenance_reason(reason)
+        except AIServiceError as exc:
+            return render(
+                request,
+                "admin_dashboard/_maintenance_ai_suggestion.html",
+                {
+                    "ai_error": exc.user_message,
+                    "ai_error_detail": exc.technical_detail,
+                },
+            )
+
+        return render(
+            request,
+            "admin_dashboard/_maintenance_ai_suggestion.html",
+            {"classification": classification},
+        )
+
+
 class AdminMaintenanceDeleteView(StaffRequiredMixin, View):
     """Delete a maintenance block (admin only)."""
 
@@ -281,4 +316,46 @@ class AdminMaintenanceDeleteView(StaffRequiredMixin, View):
         block.delete()
         if request.headers.get("HX-Request") == "true":
             return HttpResponse("", status=200)
+        return HttpResponse("", status=200)
+
+
+class AdminUserListView(StaffRequiredMixin, ListView):
+    """List view for admin user management."""
+
+    model = User
+    template_name = "admin_dashboard/user_list.html"
+    context_object_name = "users"
+    queryset = User.objects.all().order_by("username")
+
+
+class AdminUserCreateView(StaffRequiredMixin, CreateView):
+    """Create view for users (admin only)."""
+
+    model = User
+    form_class = AdminUserCreateForm
+    template_name = "admin_dashboard/user_form.html"
+    success_url = reverse_lazy("admin_dashboard:user_list")
+
+
+class AdminUserUpdateView(StaffRequiredMixin, UpdateView):
+    """Update view for users (admin only)."""
+
+    model = User
+    form_class = AdminUserUpdateForm
+    template_name = "admin_dashboard/user_form.html"
+    success_url = reverse_lazy("admin_dashboard:user_list")
+
+
+class AdminUserDeleteView(StaffRequiredMixin, View):
+    """Delete a user (admin only)."""
+
+    def delete(self, request, pk):
+        """Delete the user, refusing to let an admin delete their own account."""
+        user = get_object_or_404(User, pk=pk)
+        if user.pk == request.user.pk:
+            return HttpResponse(
+                '<span class="text-error text-sm">Você não pode remover sua própria conta.</span>',
+                status=400,
+            )
+        user.delete()
         return HttpResponse("", status=200)
